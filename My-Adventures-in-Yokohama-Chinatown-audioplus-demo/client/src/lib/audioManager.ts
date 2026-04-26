@@ -10,6 +10,7 @@ export interface AudioManager {
   unlocked: boolean;
   pendingBgmUrl: string | null;
   pendingBgmLoop: boolean;
+  lastSfxPlayedAt: Map<string, number>;
   unlock(): void;
   playBgm(url: string, loop?: boolean): void;
   stopBgm(): void;
@@ -20,6 +21,7 @@ export interface AudioManager {
 
 export function createAudioManager(): AudioManager {
   const sfxElements = new Map<string, HTMLAudioElement>();
+  const lastSfxPlayedAt = new Map<string, number>();
 
   return {
     bgmVolume: 0.6,
@@ -29,6 +31,7 @@ export function createAudioManager(): AudioManager {
     unlocked: false,
     pendingBgmUrl: null,
     pendingBgmLoop: true,
+    lastSfxPlayedAt,
 
     unlock() {
       this.unlocked = true;
@@ -48,10 +51,11 @@ export function createAudioManager(): AudioManager {
       }
 
       const bgm = new Audio(url);
+      bgm.preload = "auto";
       bgm.loop = loop;
       bgm.volume = this.bgmVolume;
 
-      // 最初のユーザー操作前は再生しない
+      // 最初のユーザー操作前は予約だけして再生しない
       if (!this.unlocked) {
         this.pendingBgmUrl = url;
         this.pendingBgmLoop = loop;
@@ -59,8 +63,8 @@ export function createAudioManager(): AudioManager {
         return;
       }
 
-      bgm.play().catch(() => {
-        console.warn("BGM autoplay blocked");
+      bgm.play().catch((e) => {
+        console.warn("BGM autoplay blocked", e);
       });
 
       this.currentBgm = bgm;
@@ -76,20 +80,30 @@ export function createAudioManager(): AudioManager {
     },
 
     playSfx(key: string, url: string) {
-      // 最初のユーザー操作前は鳴らさない
       if (!this.unlocked) return;
+
+      const now = performance.now();
+
+      // 同じ効果音の連打を少し間引く
+      const last = this.lastSfxPlayedAt.get(key) ?? 0;
+      if (now - last < 60) return;
+      this.lastSfxPlayedAt.set(key, now);
 
       let audio = sfxElements.get(key);
 
       if (!audio) {
         audio = new Audio(url);
+        audio.preload = "auto";
         audio.volume = this.sfxVolume;
         sfxElements.set(key, audio);
       }
 
-      const clone = audio.cloneNode() as HTMLAudioElement;
-      clone.volume = this.sfxVolume;
-      clone.play().catch(() => {});
+      // cloneNode だと連打で荒れやすいので新規Audioで鳴らす
+      const sfx = new Audio(url);
+      sfx.preload = "auto";
+      sfx.volume = this.sfxVolume;
+      sfx.currentTime = 0;
+      sfx.play().catch(() => {});
     },
 
     setBgmVolume(volume: number) {
